@@ -1,0 +1,14 @@
+.git
+.env
+.venv
+.uv-cache
+.pytest_cache
+.ruff_cache
+frontend/node_modules
+frontend/dist
+edge/build
+backend/db.sqlite3
+__pycache__
+
+backend/db.sqlite3-*
+frontend/.angular
