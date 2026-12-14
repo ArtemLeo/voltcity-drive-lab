@@ -24,7 +24,7 @@
 
 VoltCity Drive Lab is a local portfolio project that brings route planning, vehicle simulation, and a live cockpit into one application. Its offline map borrows landmark names from Kharkiv, but the street network, distances, signals, and vehicle data are simulated. It uses no map subscription, external data feed, or real vehicle connection.
 
-![voltcity-drive-lab-dashboard.png](docs/images/voltcity-drive-lab-dashboard.png)
+![VoltCity Drive Lab cockpit with a simulated car and route map](docs/images/voltcity-drive-lab-dashboard.png)
 
 ## Features
 
@@ -59,15 +59,34 @@ The stylized Kharkiv map uses fictional streets and pixel coordinates, with one 
 
 ## Quick Start
 
-Requires Docker with Compose.
+Requires Docker with Compose and a running Docker Engine or Docker Desktop. Clone the repository and create your local environment file:
 
 ```bash
+git clone https://github.com/ArtemLeo/voltcity-drive-lab.git
+cd voltcity-drive-lab
 cp .env.example .env
-# Set DEMO_PASSWORD and DEMO_DEVICE_KEY in .env.
-docker compose up --build -d
 ```
 
-Open [http://localhost:5173](http://localhost:5173) and sign in as `demo` with the password from `.env`. Choose a destination or place a pin, preview the route, and start the autopilot. Stop the services with `docker compose down`; the demo database volume is retained.
+Open `.env` and replace these three placeholder values with your own secrets:
+
+| Variable | What to set |
+| :--- | :--- |
+| `DJANGO_SECRET_KEY` | A long random string for Django sessions |
+| `DEMO_PASSWORD` | The password for the `demo` login |
+| `DEMO_DEVICE_KEY` | A different long random string for simulator telemetry |
+
+For example, `openssl rand -hex 32` generates a suitable random value for each key. Keep `.env` private; it is ignored by Git. The supplied `compose.yaml` and Dockerfiles already contain the service configuration, so no YAML file needs to be created or edited for a local run.
+
+Start the application:
+
+```bash
+docker compose up --build -d
+docker compose ps
+```
+
+Open [http://localhost:5173](http://localhost:5173) and sign in as `demo` with `DEMO_PASSWORD`. Choose a destination or place a pin, preview the route, and start the autopilot. If a service does not start, inspect it with `docker compose logs --tail=100 backend edge frontend`.
+
+Stop the services with `docker compose down`. This keeps the demo database in a Docker volume, so a later `docker compose up` retains your trips. If you delete the local folder and clone again, GitHub restores the code and image, but not your private `.env` or the local database volume. Create `.env` again before starting the new clone.
 
 ## Development
 
