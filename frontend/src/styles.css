@@ -1,0 +1,30 @@
+:root {
+  font-family: 'DM Sans', Arial, sans-serif;
+  color: #eaf4f1;
+  background: #080e12;
+  font-synthesis: none;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  min-width: 320px;
+}
+button,
+input,
+select {
+  font: inherit;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
