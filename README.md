@@ -86,7 +86,7 @@ docker compose up --build -d
 docker compose ps
 ```
 
-Open [http://localhost:5173](http://localhost:5173) and sign in as `demo` with `DEMO_PASSWORD`. Choose a destination or place a pin, preview the route, and start the autopilot. If a service does not start, inspect it with `docker compose logs --tail=100 backend edge frontend`.
+Open [http://localhost:5173](http://localhost:5173) and sign in as `demo` with `DEMO_PASSWORD`. The session lasts 30 minutes from sign-in. Reloading the dashboard restores the session without extending it. Sign out to return to the login screen immediately. Choose a destination or place a pin, preview the route, and start the autopilot. If a service does not start, inspect it with `docker compose logs --tail=100 backend edge frontend`.
 
 Stop the services with `docker compose down`. This keeps the demo database in a Docker volume, so a later `docker compose up` retains your trips. If you delete the local folder and clone again, GitHub restores the code and image, but not your private `.env` or the local database volume. Create `.env` again before starting the new clone.
 

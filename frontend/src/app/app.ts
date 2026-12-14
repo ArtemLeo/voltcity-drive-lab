@@ -1,6 +1,14 @@
 import { parks, shore } from './island';
 import { world, type LightPlan, type ParkingStatus } from './world';
-import { Component, OnDestroy, OnInit, computed, signal } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  ViewChild,
+  OnDestroy,
+  OnInit,
+  computed,
+  signal,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 type Point = { id: string; x: number; y: number };
@@ -55,6 +63,8 @@ function cookie(name: string): string {
       ?.slice(name.length + 1) ?? ''
   );
 }
+class SessionExpired extends Error {}
+
 async function api<T>(path: string, method = 'GET', body?: object): Promise<T> {
   const headers: Record<string, string> = {};
   if (body) headers['Content-Type'] = 'application/json';
@@ -65,6 +75,7 @@ async function api<T>(path: string, method = 'GET', body?: object): Promise<T> {
     credentials: 'same-origin',
     body: body ? JSON.stringify(body) : undefined,
   });
+  if (response.status === 403 && method === 'GET') throw new SessionExpired();
   const data = await response.json();
   if (!response.ok) {
     if (path.includes('login')) throw new Error('Check your name and password.');
@@ -80,9 +91,10 @@ async function api<T>(path: string, method = 'GET', body?: object): Promise<T> {
   templateUrl: './app.html',
 })
 export class App implements OnInit, OnDestroy {
-  username = 'demo';
+  username = '';
   password = '';
   readonly authenticated = signal(false);
+  readonly restoring = signal(true);
   readonly busy = signal(false);
   readonly error = signal('');
   readonly city = signal<City | null>(null);
@@ -176,7 +188,7 @@ export class App implements OnInit, OnDestroy {
     this.drag = undefined;
   }
   pick(e: MouseEvent) {
-    if (this.moved) return;
+    if (this.moved || this.locked()) return;
     const svg = e.currentTarget as SVGSVGElement;
     const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM()!.inverse());
     let best = Infinity;
@@ -205,9 +217,12 @@ export class App implements OnInit, OnDestroy {
     this.selectedDestination.set('');
     this.estimate.set(null);
   }
+  private previewRequest = 0;
+  readonly planning = signal(false);
   async choose(id: string) {
     if (this.busy() || this.locked()) return;
-    this.busy.set(true);
+    const request = ++this.previewRequest;
+    this.planning.set(true);
     this.clear();
     this.error.set('');
     try {
@@ -216,6 +231,7 @@ export class App implements OnInit, OnDestroy {
         'POST',
         { destination_id: id, preview: true },
       );
+      if (request !== this.previewRequest) return;
       if (result.estimate.distance_m === 0) {
         this.error.set('You are here. Pick another place.');
         return;
@@ -224,9 +240,9 @@ export class App implements OnInit, OnDestroy {
       this.preview.set(result.route.nodes);
       this.estimate.set(result.estimate);
     } catch (err) {
-      this.error.set((err as Error).message);
+      if (request === this.previewRequest) this.error.set((err as Error).message);
     } finally {
-      this.busy.set(false);
+      if (request === this.previewRequest) this.planning.set(false);
     }
   }
   readonly preference = signal<'fastest' | 'efficient'>('fastest');
@@ -254,11 +270,20 @@ export class App implements OnInit, OnDestroy {
   readonly pose = signal<{ x: number; y: number; heading_deg: number; remaining: number } | null>(
     null,
   );
+  private streetCanvas?: HTMLCanvasElement;
   private dispose?: () => void;
-  ngAfterViewInit() {
+  @ViewChild('street')
+  set street(canvas: ElementRef<HTMLCanvasElement> | undefined) {
+    // Angular can refresh the query when a different dashboard panel changes.
+    // Rebuild the scene only when the actual canvas is replaced.
+    if (this.streetCanvas === canvas?.nativeElement) return;
+    this.streetCanvas = canvas?.nativeElement;
+    this.dispose?.();
+    this.dispose = undefined;
+    if (!canvas) return;
     try {
       this.dispose = world(
-        document.querySelector('canvas')!,
+        canvas.nativeElement,
         () => this.vehicle(),
         () => this.city()?.lights,
         (id) => this.point(id),
@@ -273,13 +298,13 @@ export class App implements OnInit, OnDestroy {
   }
   async ngOnInit() {
     try {
-      await api('auth/csrf/');
       await api('auth/me/');
-      this.authenticated.set(true);
       await this.load();
-      this.startPolling();
-    } catch {
-      /* A first visit opens the local demo login. */
+    } catch (err) {
+      if (!(err instanceof SessionExpired))
+        this.error.set('Could not restore the session. Please sign in.');
+    } finally {
+      this.restoring.set(false);
     }
   }
   ngOnDestroy() {
@@ -293,15 +318,14 @@ export class App implements OnInit, OnDestroy {
     }, 250);
   }
   async login() {
+    if (this.busy() || !this.username.trim() || !this.password) return;
     this.error.set('');
     this.busy.set(true);
     try {
       await api('auth/csrf/');
       await api('auth/login/', 'POST', { username: this.username, password: this.password });
       this.password = '';
-      this.authenticated.set(true);
       await this.load();
-      this.startPolling();
     } catch (err) {
       this.error.set((err as Error).message);
     } finally {
@@ -309,22 +333,43 @@ export class App implements OnInit, OnDestroy {
     }
   }
   async logout() {
+    if (this.busy()) return;
+    this.busy.set(true);
     try {
       await api('auth/logout/', 'POST');
+      this.endSession();
+    } catch {
+      this.error.set('Could not sign out. Please try again.');
     } finally {
-      this.authenticated.set(false);
-      this.car.set(null);
-      this.clear();
-      this.parking.set(null);
-      this.pose.set(null);
-      this.city.set(null);
-      if (this.timer) clearInterval(this.timer);
+      this.busy.set(false);
     }
   }
-  async load() {
+  private endSession() {
+    this.error.set('');
+    this.aerial.set('');
+    this.camera.set(0);
+    this.satellite.set(false);
+    this.zoom.set(1);
+    this.center.set({ x: 500, y: 400 });
+    this.end();
+    this.authenticated.set(false);
+    this.previewRequest++;
+    this.planning.set(false);
+    this.username = '';
+    this.password = '';
+    this.car.set(null);
+    this.clear();
+    this.parking.set(null);
+    this.pose.set(null);
+    this.city.set(null);
+    if (this.timer) clearInterval(this.timer);
+  }
+  private async load() {
     const [city, car] = await Promise.all([api<City>('city/'), api<Car>('vehicle/')]);
     this.city.set(city);
     this.car.set(car);
+    this.authenticated.set(true);
+    this.startPolling();
   }
   private polling = false;
   async refresh() {
@@ -336,12 +381,15 @@ export class App implements OnInit, OnDestroy {
       if (this.busy() || previous !== this.car()) return;
       this.car.set(car);
     } catch (err) {
-      this.error.set((err as Error).message);
+      if (previous !== this.car() || this.busy()) return;
+      if (err instanceof SessionExpired) this.endSession();
+      else this.error.set((err as Error).message);
     } finally {
       this.polling = false;
     }
   }
   async route(placeId = this.selectedDestination()) {
+    if (!placeId || this.busy() || this.planning() || this.locked()) return;
     this.error.set('');
     this.busy.set(true);
     try {
@@ -359,6 +407,7 @@ export class App implements OnInit, OnDestroy {
     }
   }
   async control(action: string, extra: object = {}) {
+    if (this.busy() || this.planning() || this.parking()) return;
     this.error.set('');
     this.busy.set(true);
     try {

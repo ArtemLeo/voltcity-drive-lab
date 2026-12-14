@@ -1,8 +1,10 @@
 import json
+from datetime import timedelta
 from hashlib import sha256
 from math import hypot
 from secrets import compare_digest
 
+from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.hashers import check_password
 from django.db import transaction
@@ -206,6 +208,7 @@ def sign_in(request):
     if user is None or not user.is_active:
         return JsonResponse({"detail": "Invalid credentials."}, status=400)
     login(request, user)
+    request.session.set_expiry(timedelta(seconds=settings.SESSION_COOKIE_AGE))
     return JsonResponse({"username": user.username})
 
 

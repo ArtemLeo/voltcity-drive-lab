@@ -1,4 +1,4 @@
-<div class="housing">
+<div class="housing" [hidden]="!car()">
   <div class="cluster">
     <header>
       <b>V O L T C I T Y</b><span>Drive Lab</span><i></i>
@@ -7,12 +7,14 @@
           ><span class="gps" title="Demo GPS" aria-label="Demo GPS">GPS</span>
           <span class="battery"><em [style.width.%]="v.battery_percent"></em></span>
           {{ v.battery_percent.toFixed(1) }}%</strong
-        ><button (click)="logout()">Sign out</button>
+        ><button [disabled]="busy()" (click)="logout()">Sign out</button>
       }
     </header>
     <main>
       <section>
-        <canvas aria-label="Drag to rotate the car view. Double-click to reset."></canvas>
+        @if (car()) {
+          <canvas #street aria-label="Drag to rotate the car view. Double-click to reset."></canvas>
+        }
         <button class="orbit" (click)="resetView()" title="Reset view">
           ⟳ 360° · Drag to look around
         </button>
@@ -203,6 +205,7 @@
                 <circle
                   [attr.cx]="vehicle.x"
                   [attr.cy]="vehicle.y"
+                  pointer-events="none"
                   r="33"
                   fill="#50e6d1"
                   opacity=".35"
@@ -227,6 +230,7 @@
                 <circle
                   [attr.cx]="point(preview().at(-1)!).x"
                   [attr.cy]="point(preview().at(-1)!).y"
+                  pointer-events="none"
                   r="18"
                   fill="#ff8158"
                   stroke="white"
@@ -238,34 +242,6 @@
               <p>{{ error() }}</p>
             }
           }
-        } @else {
-          <article>
-            <small>Welcome</small>
-            <h1>VoltCity</h1>
-            <form (ngSubmit)="login()">
-              <label
-                >Username<input
-                  name="username"
-                  [(ngModel)]="username"
-                  autocomplete="username"
-                  required
-              /></label>
-              <label
-                >Password<input
-                  name="password"
-                  [(ngModel)]="password"
-                  type="password"
-                  autocomplete="current-password"
-                  required
-              /></label>
-              @if (error()) {
-                <p class="error" role="alert">{{ error() }}</p>
-              }
-              <button class="button primary login-button" [disabled]="busy()">
-                {{ busy() ? 'Please wait…' : 'Sign in' }} <span>↗</span>
-              </button>
-            </form>
-          </article>
         }
       </aside>
     </main>
@@ -336,10 +312,10 @@
                 </select>
               </div>
               <button class="primary start-hint" disabled title="Pick a place first">
-                Start Autopilot
+                {{ planning() ? 'Planning…' : 'Start Autopilot' }}
               </button>
               @if (v.state === 'arrived' && v.route.length > 0) {
-                <button class="primary" [disabled]="busy()" (click)="control('park')">
+                <button class="primary" [disabled]="busy() || planning()" (click)="control('park')">
                   Auto Park
                 </button>
               }
@@ -350,3 +326,35 @@
     }
   </div>
 </div>
+
+@if (!car() && !restoring()) {
+  <div class="arrival">
+    <div class="road" aria-hidden="true"></div>
+    <article>
+      <div class="wordmark">VoltCity <span>Drive Lab</span></div>
+      <h1>Sign in</h1>
+      <form (ngSubmit)="login()">
+        <label
+          >Username<input name="username" [(ngModel)]="username" autocomplete="username" required
+        /></label>
+        <label
+          >Password<input
+            name="password"
+            [(ngModel)]="password"
+            type="password"
+            autocomplete="current-password"
+            required
+        /></label>
+        @if (error()) {
+          <p class="error" role="alert">{{ error() }}</p>
+        }
+        <button
+          class="button primary login-button"
+          [disabled]="busy() || !username.trim() || !password"
+        >
+          {{ busy() ? 'Please wait…' : 'Sign in' }} <span aria-hidden="true">→</span>
+        </button>
+      </form>
+    </article>
+  </div>
+}

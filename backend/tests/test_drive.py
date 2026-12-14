@@ -335,3 +335,27 @@ def test_vertical_pin_and_invalid_pins(car):
     assert route["distance_m"] == 20
     assert route_from_position(110, 140, "pin-110-160", "fastest", 0)["nodes"][1] == "0-0"
     assert not any(k.startswith("pin-") for k in NODES)
+
+
+@pytest.mark.django_db
+def test_session_expires_after_thirty_minutes_even_while_polling(car, monkeypatch):
+    from datetime import timedelta
+
+    from django.contrib.sessions.models import Session
+    from django.utils import timezone
+
+    client = Client()
+    credentials = {"username": "driver", "password": "local-test-password"}
+    assert post(client, "/api/auth/login/", credentials).status_code == 200
+    expiry = Session.objects.get().expire_date
+    assert 1795 < (expiry - timezone.now()).total_seconds() <= 1800
+    monkeypatch.setattr(timezone, "now", lambda: expiry - timedelta(seconds=1))
+    assert client.get("/api/auth/me/").status_code == 200
+    assert client.get("/api/vehicle/").status_code == 200
+    assert Session.objects.get().expire_date == expiry
+    monkeypatch.setattr(timezone, "now", lambda: expiry + timedelta(seconds=1))
+    assert client.get("/api/vehicle/").status_code == 403
+    assert client.get("/api/auth/me/").status_code == 403
+    assert post(client, "/api/auth/login/", credentials).status_code == 200
+    assert post(client, "/api/auth/logout/", {}).status_code == 200
+    assert client.get("/api/auth/me/").status_code == 403

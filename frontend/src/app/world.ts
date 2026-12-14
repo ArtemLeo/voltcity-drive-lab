@@ -83,7 +83,7 @@ export function world(
   aerial: (url: string) => void,
 ) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
+  // The one-off aerial survey uses its own fixed resolution.
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(47, 1, 0.1, 420);
   scene.fog = new T.FogExp2(0x9fb5c3, 0.0036);
@@ -1235,7 +1235,8 @@ export function world(
   let blinkStart = 0,
     blinkSide = 0;
   function draw(now: number) {
-    const dt = Math.min(0.1, (now - prev) / 1000);
+    // The first animation timestamp can predate scene initialization.
+    const dt = T.MathUtils.clamp((now - prev) / 1000, 0, 0.1);
     prev = now;
     const c = read(),
       moving = c && ['driving', 'paused'].includes(c.state);
@@ -1442,17 +1443,54 @@ export function world(
     // Wind travels east at 1.2 m/s and slightly north.
     cloudOrigin.set(car.position.x - now * 0.0012, car.position.z + now * 0.00045);
     sky.position.copy(camera.position);
+    tuneResolution(now);
     renderer.render(scene, camera);
     frame = requestAnimationFrame(draw);
+  }
+  // Only scale the 3D buffer. Keep the dashboard and map at native resolution.
+  let scale = 1,
+    maxScale = 1,
+    windowStart = 0,
+    frames = 0,
+    fastWindows = 0;
+  function resizeView(width: number, height: number) {
+    renderer.setDrawingBufferSize(width, height, scale);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    windowStart = frames = fastWindows = 0;
+  }
+  function tuneResolution(now: number) {
+    if (document.hidden || !windowStart || now - windowStart > 2000) {
+      windowStart = now;
+      frames = 0;
+      return;
+    }
+    frames++;
+    const elapsed = now - windowStart;
+    if (elapsed < 1100) return;
+    const fps = (frames * 1000) / elapsed;
+    frames = 0;
+    windowStart = now;
+    fastWindows = fps > 48 ? fastWindows + 1 : 0;
+    // Leave headroom for corners. Recover detail slowly to prevent oscillation.
+    const next =
+      fps < 32
+        ? Math.max(0.8, scale * 0.82)
+        : fastWindows >= 3
+          ? Math.min(maxScale, scale * 1.12)
+          : scale;
+    if (next !== scale && canvas.clientWidth && canvas.clientHeight) {
+      scale = next;
+      resizeView(canvas.clientWidth, canvas.clientHeight);
+    }
   }
   const observer = new ResizeObserver(() => {
     const w = canvas.clientWidth,
       h = canvas.clientHeight;
-    if (w * h) {
-      renderer.setSize(w, h, false);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-    }
+    if (!w || !h) return;
+    maxScale = Math.min(devicePixelRatio, 1.6);
+    scale = Math.min(maxScale, Math.max(1, Math.sqrt(620000 / (w * h))));
+    resizeView(w, h);
   });
   observer.observe(canvas);
   frame = requestAnimationFrame(draw);
