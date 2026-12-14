@@ -430,15 +430,6 @@ footer {
     height: 12px;
   }
 }
-article {
-  margin: auto;
-  width: min(78%, 340px);
-}
-h1 {
-  font-size: 48px;
-  letter-spacing: -2px;
-  margin-bottom: 32px;
-}
 label,
 input,
 article button {
@@ -532,10 +523,6 @@ p {
   }
   article {
     overflow: auto;
-  }
-  h1 {
-    font-size: 28px;
-    margin-bottom: 6px;
   }
 }
 

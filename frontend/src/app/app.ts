@@ -393,12 +393,11 @@ export class App implements OnInit, OnDestroy {
     this.error.set('');
     this.busy.set(true);
     try {
-      const result = await api<{ vehicle: Car; estimate: Estimate }>('route/', 'POST', {
+      const result = await api<{ vehicle: Car }>('route/', 'POST', {
         destination_id: placeId,
         preference: this.preference(),
       });
       this.car.set(result.vehicle);
-      this.estimate.set(result.estimate);
       this.clear();
     } catch (err) {
       this.error.set((err as Error).message);
@@ -434,5 +433,4 @@ export class App implements OnInit, OnDestroy {
     const route = this.preview().length ? this.preview() : car.route.slice(car.route_index);
     return [car, ...route.map((id) => this.point(id))].map((p) => p.x + ',' + p.y).join(' ');
   }
-  readonly Math = Math;
 }
