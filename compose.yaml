@@ -1,0 +1,48 @@
+name: voltcity-drive-lab
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      DJANGO_DEBUG: "1"
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env}
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,backend
+      DJANGO_CSRF_TRUSTED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+      DATABASE_URL: sqlite:////app/backend/data/voltcity.sqlite3
+      DEMO_PASSWORD: ${DEMO_PASSWORD:?Set DEMO_PASSWORD in .env}
+      DEMO_DEVICE_KEY: ${DEMO_DEVICE_KEY:?Set DEMO_DEVICE_KEY in .env}
+    command: >-
+      sh -c "uv run --no-sync python backend/manage.py migrate &&
+             uv run --no-sync python backend/manage.py seed_demo &&
+             uv run --no-sync python backend/manage.py runserver 0.0.0.0:8000"
+    volumes:
+      - backend_data:/app/backend/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/auth/csrf/', timeout=2)"]
+      interval: 4s
+      timeout: 3s
+      retries: 20
+
+  edge:
+    build:
+      context: .
+      dockerfile: edge/Dockerfile
+    environment:
+      DEMO_DEVICE_KEY: ${DEMO_DEVICE_KEY:?Set DEMO_DEVICE_KEY in .env}
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  backend_data:
