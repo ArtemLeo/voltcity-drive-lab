@@ -24,7 +24,7 @@
 
 VoltCity Drive Lab is a local portfolio project that brings route planning, vehicle simulation, and a live cockpit into one application. Its offline map borrows landmark names from Kharkiv, but the street network, distances, signals, and vehicle data are simulated. It uses no map subscription, external data feed, or real vehicle connection.
 
-![VoltCity Drive Lab cockpit with a simulated car and route map](docs/images/voltcity-drive-lab-dashboard.png)
+![voltcity-drive-lab-dashboard-glossy.png](docs/images/voltcity-drive-lab-dashboard-glossy.png)
 
 ## Features
 
@@ -32,6 +32,8 @@ VoltCity Drive Lab is a local portfolio project that brings route planning, vehi
 - Watch the car follow the route with timed traffic lights, road closures, and live telemetry.
 - Pause, resume, or cancel a trip; park after arrival and explore map and camera views.
 - Compare estimated travel time, energy use, and battery level at arrival.
+
+![voltcity-drive-lab-mobile-glossy.png](docs/images/voltcity-drive-lab-mobile-glossy.png)
 
 ## Architecture
 
