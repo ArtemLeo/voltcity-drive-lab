@@ -1,0 +1,16 @@
+.env
+.venv/
+.uv-cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+db.sqlite3
+db.sqlite3-*
+node_modules/
+dist/
+*.tsbuildinfo
+edge/build/
+.env.local
+.DS_Store
+.idea/
