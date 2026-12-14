@@ -22,14 +22,12 @@ def post(client, path, data, **headers):
     return client.post(path, json.dumps(data), content_type="application/json", **headers)
 
 
-def test_route_avoids_closed_streets():
-    route = shortest_route("2-3", "2-4")
-    assert len(route["nodes"]) > 2
-    closed = {frozenset((road["from"], road["to"])) for road in ROADS if road["closed"]}
-    assert all(
-        frozenset(pair) not in closed
-        for pair in zip(route["nodes"], route["nodes"][1:], strict=False)
-    )
+def test_every_street_is_driveable_in_both_directions():
+    for road in ROADS:
+        assert not road["closed"]
+        a, b = road["from"], road["to"]
+        for start, goal in ((a, b), (b, a)):
+            assert shortest_route(start, goal)["distance_m"] == road["length_m"]
 
 
 @pytest.mark.django_db
@@ -120,7 +118,7 @@ def test_route_control_and_device_telemetry(car):
 
 
 @pytest.mark.django_db
-def test_manual_drive_respects_road_closure(car):
+def test_manual_drive_to_east_neighbor(car):
     user, vehicle = car
     browser = Client()
     browser.force_login(user)
@@ -327,7 +325,11 @@ def test_vertical_pin_and_invalid_pins(car):
     user, _ = car
     client = Client()
     client.force_login(user)
-    for bad in ["pin-500-4000", "pin-525-290", "pin-630-430", "pin-150-155", "pin-x-10"]:
+    for pin in ["pin-525-290", "pin-630-430"]:
+        response = post(client, "/api/route/", {"destination_id": pin, "preview": True})
+        assert response.status_code == 200
+        assert response.json()["route"]["nodes"][-1] == pin
+    for bad in ["pin-500-4000", "pin-150-155", "pin-x-10"]:
         assert post(client, "/api/route/", {"destination_id": bad}).status_code == 400
     route = route_from_position(110, 140, "pin-110-160", "fastest", 180)
     assert route["distance_m"] == 20

@@ -29,7 +29,7 @@ VoltCity Drive Lab is a local portfolio project that brings route planning, vehi
 ## Features
 
 - Plan fastest or energy efficient routes to named places or pins on open roads.
-- Watch the car follow the route with timed traffic lights, road closures, and live telemetry.
+- Watch the car follow the route with two-way streets, timed traffic lights, and live telemetry.
 - Pause, resume, or cancel a trip; park after arrival and explore map and camera views.
 - Compare estimated travel time, energy use, and battery level at arrival.
 

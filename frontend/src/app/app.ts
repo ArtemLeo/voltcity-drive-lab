@@ -364,7 +364,7 @@ export class App implements OnInit, OnDestroy {
     try {
       const result = await api<Car>('control/', 'POST', { action, ...extra });
       if (action === 'cancel') this.clear();
-      if (action === 'park') this.parking.set({ gear: 'D', speed: 0, progress: 0 });
+      if (action === 'park') this.parking.set({ gear: 'R', speed: 0, progress: 0 });
       this.car.set(result);
     } catch (err) {
       this.error.set((err as Error).message);

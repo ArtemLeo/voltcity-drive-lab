@@ -58,11 +58,6 @@ def light_phase(node_id: str, horizontal: bool, second: int) -> int:
     return (second + OFFSETS[node_id] + (HALF_CYCLE if horizontal else 0)) % CYCLE
 
 
-CLOSED_PAIRS = {
-    frozenset((node_id(2, 3), node_id(2, 4))),
-    frozenset((node_id(3, 4), node_id(4, 4))),
-}
-
 ROADS = []
 for row in range(ROWS):
     for col in range(COLS):
@@ -83,7 +78,7 @@ for row in range(ROWS):
                     "length_m": length,
                     "speed_kph": 50 if arterial else 35,
                     "traffic": 1.45 if arterial and 2 <= col <= 4 else 1.0,
-                    "closed": frozenset((current, following)) in CLOSED_PAIRS,
+                    "closed": False,
                 }
             )
 

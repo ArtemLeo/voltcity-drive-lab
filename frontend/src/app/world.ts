@@ -1,3 +1,4 @@
+import { carEnvironment, daylight, reflectSky, streetColors } from './car-environment';
 import { streetSurfaces } from './surfaces';
 import { parks, shore } from './island';
 import * as T from 'three';
@@ -8,35 +9,55 @@ export type LightPlan = { colors: ('green' | 'amber' | 'red')[]; offsets: Record
 
 export type ParkingStatus = { gear: 'D' | 'R'; speed: number; progress: number };
 
-// Local +Z points backwards. Ease to rest before every change of gear.
-const strokes = [
-  [1.6, 0, -1.4],
-  [11.5, -1.4, 17],
-  [2.1, 17, 14.8],
-  [1.4, 14.8, 15.5],
-] as const;
-const duration = strokes.reduce((sum, [seconds]) => sum + seconds, 0);
+const lane = 3.25;
+const parkingDistance = 12.8;
+const duration = 11;
+
+// Local +Z points backwards. One reverse sweep ends parallel to the curb.
 function parkingPose(time: number) {
-  let start = 0;
-  for (const [seconds, from, to] of strokes) {
-    const end = start + seconds;
-    if (time < end) {
-      const t = (time - start) / seconds;
-      const z = T.MathUtils.lerp(from, to, t * t * (3 - 2 * t));
-      // Track the tangent of the S curve as the rear crosses into the curb lane.
-      const u = T.MathUtils.clamp((z - 5) / 10, 0, 1);
-      const slope = (2.9 * 6 * u * (1 - u)) / 10;
-      const speed = ((Math.abs(to - from) * 6 * t * (1 - t)) / seconds) * Math.hypot(1, slope);
-      const status: ParkingStatus = {
-        gear: to > from ? 'R' : 'D',
-        speed: speed * 3.6,
-        progress: time / duration,
-      };
-      return { z, x: 3.25 + 2.9 * u * u * (3 - 2 * u), turn: Math.atan(slope), status };
-    }
-    start = end;
-  }
-  return { z: 15.5, x: 6.15, turn: 0, status: null };
+  const t = T.MathUtils.clamp(time / duration, 0, 1);
+  const z = parkingDistance * t * t * (3 - 2 * t);
+  const u = T.MathUtils.clamp((z - 0.6) / (parkingDistance - 1.2), 0, 1);
+  const lateral = u ** 3 * (10 - 15 * u + 6 * u * u);
+  const slope = (2.9 * 30 * u * u * (1 - u) ** 2) / (parkingDistance - 1.2);
+  const speed = ((parkingDistance * 6 * t * (1 - t)) / duration) * Math.hypot(1, slope);
+  const status: ParkingStatus | null =
+    t === 1 ? null : { gear: 'R', speed: speed * 3.6, progress: t };
+  return { z, x: lane + 2.9 * lateral, turn: Math.atan(slope), status };
+}
+
+// Integrate a quarter turn with zero curvature at both ends, sampled by arc length.
+const turnSteps = 128;
+function bendAngle(t: number) {
+  return (Math.PI / 2) * t * t * (3 - 2 * t);
+}
+const forward = [0];
+for (let i = 0; i < turnSteps; i++) {
+  forward.push(forward[i] + Math.cos(bendAngle((i + 0.5) / turnSteps)) / turnSteps);
+}
+function bendDistance(t: number) {
+  const index = T.MathUtils.clamp(t * turnSteps, 0, turnSteps);
+  const i = Math.min(Math.floor(index), turnSteps - 1);
+  return T.MathUtils.lerp(forward[i], forward[i + 1], index - i) / forward[turnSteps];
+}
+function bend(along: number, cross: number) {
+  const span = 14 - lane * cross;
+  const t = (along + 14) / 28;
+  // Match straight-road speed at the joins and spread the shorter inside path
+  // over the full turn, without a speed dip at the intersection centre.
+  const ratio = (28 * forward[turnSteps]) / span;
+  const ramp = 0.2;
+  const cruise = (1 - ramp * ratio) / (1 - ramp);
+  const edge = Math.min(t, 1 - t);
+  const r = Math.min(1, edge / ramp);
+  // Integral of a smoothstep speed ramp, mirrored at the exit.
+  const distance = cruise * edge + (ratio - cruise) * ramp * (r - r ** 3 + 0.5 * r ** 4);
+  const u = t < 0.5 ? distance : 1 - distance;
+  return {
+    incoming: span * (bendDistance(u) - 1),
+    outgoing: span * (1 - bendDistance(1 - u)),
+    yaw: bendAngle(u),
+  };
 }
 
 export function world(
@@ -46,6 +67,7 @@ export function world(
     y: number;
     heading_deg: number;
     state: string;
+    speed_kph: number;
     last_sequence: number;
     last_seen: string | null;
     destination_id: string;
@@ -70,24 +92,38 @@ export function world(
     env = pm.fromScene(room);
   scene.environment = env.texture;
   room.dispose();
+  const reflections = carEnvironment(pm);
   pm.dispose();
+  const cloudOrigin = new T.Vector2();
   const sky = new T.Mesh(
     new T.SphereGeometry(350, 32, 16),
     new T.ShaderMaterial({
       side: T.BackSide,
+      uniforms: { cloudOrigin: { value: cloudOrigin } },
       vertexShader:
         'varying vec3 v; void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
       fragmentShader: `varying vec3 v;
+      ${daylight}
       float ridge(float a){
         return .057+.031*sin(7.*a)+.023*cos(13.*a)+.013*sin(27.*a)+.005*cos(63.*a)+.002*sin(157.*a);
       }
       void main(){
         vec3 d=normalize(v);
         float a=atan(d.x,d.z);
-        vec3 c=mix(vec3(.48,.61,.69),vec3(.075,.22,.4),smoothstep(0.,.55,d.y));
-        float h=ridge(a);
-        if(d.y<h)c=mix(vec3(.23,.33,.41),vec3(.55,.62,.64),smoothstep(.065,.115,d.y+.005*sin(a*180.)));
-        if(d.y<ridge(a+1.3)*.52)c=vec3(.115,.218,.265)+.04*sin(43.*a);
+        vec3 c=skyLight(d,0.);
+        // Warm haze behind layered foothills, with a broken distant skyline.
+        float sunward = pow(max(0.,dot(d,normalize(vec3(.4,.15,-.5)))),6.);
+        float mist = 1.-smoothstep(.015,.26,d.y);
+        c = mix(c*vec3(.88,1.,1.1), vec3(.89,1.12,1.31)+sunward*vec3(.75,.42,.12),mist*.78);
+        float rock = detail(d.xz*31.+d.y*13.);
+        float h = ridge(a)*.83+.032;
+        vec3 peaks = mix(vec3(.30,.43,.56),vec3(.68,.77,.85),rock);
+        c = mix(c,peaks,1.-smoothstep(h-.002,h+.002,d.y));
+        float hill = .012+ridge(a+1.3)*.55;
+        vec3 trees = mix(vec3(.11,.23,.28),vec3(.34,.48,.51),rock);
+        c = mix(c,trees,1.-smoothstep(hill-.002,hill+.002,d.y));
+        float tower = .008+.034*hash(vec2(floor(a*85.),3.))+.025*pow(abs(sin(5.*a)),8.);
+        c = mix(c,vec3(.16,.25,.34)+.08*rock,1.-smoothstep(tower-.001,tower+.001,d.y));
         if(d.y<.001)c=vec3(.04,.16,.225);
         gl_FragColor=vec4(c,1.);
         #include <tonemapping_fragment>
@@ -128,7 +164,7 @@ export function world(
     [1.035, -0.68, 0x238e99],
     [1.016, -0.49, 0x79c8bb],
     [1, -0.3, 0xe3c798],
-    [0.977, -0.11, 0x547956],
+    [0.977, -0.11, 0x628e53],
   ]) {
     const layer = new T.Mesh(coast, new T.MeshLambertMaterial({ color }));
     layer.scale.set(scale, 1, scale);
@@ -182,7 +218,7 @@ export function world(
       if (i === 1 && j === 4) continue; // Railway station forecourt
       const green = parks.some((p) => p.x === x && p.y === z);
       if (green) {
-        block(0x547956, x + 65, 0.2, z + 50, 107, 0.04, 77);
+        block(0x628e53, x + 65, 0.2, z + 50, 107, 0.04, 77);
         block(0xb5a487, x + 65, 0.23, z + 50, 107, 0.01, 3);
       }
       const landmark = j === 0 && (i === 1 || i === 2);
@@ -192,7 +228,7 @@ export function world(
             Z = z + 25 + b * 25,
             H = 7 + Math.floor(rand() ** 2 * 13) * 3;
           block(
-            [0x41536a, 0x596679, 0x917d73, 0x475361][Math.floor(rand() * 4)],
+            [0x657e91, 0x8996a1, 0xb69478, 0x516878][Math.floor(rand() * 4)],
             X,
             H / 2,
             Z,
@@ -201,6 +237,23 @@ export function world(
             23,
           );
           block(0x394457, X, H, Z, 16, 2, 14);
+          block(0xbac1c3, X, H + 0.05, Z, 24.55, 0.25, 23.55);
+          block(0x394457, X, 0.52, Z, 24.22, 0.68, 23.22);
+          // Recessed glazed entrances and cantilevered shades face the street.
+          if (b !== 1) {
+            const front = Z + (b - 1) * 11.62;
+            block(0x314758, X, 1.56, front, 4.6, 2.74, 0.18);
+            block(0xc6b394, X, 3.04, front + (b - 1) * 0.65, 5.6, 0.18, 1.65);
+            for (const offset of [-2.25, 0, 2.25])
+              block(0x394457, X + offset, 1.57, front, 0.11, 2.76, 0.25);
+          }
+          if (a === 0 || a === 3) {
+            const side = a === 0 ? -1 : 1;
+            for (const offset of [-10, -5, 0, 5, 10])
+              block(0xbac1c3, X + side * 12.12, H / 2, Z + offset, 0.32, H, 0.21);
+            block(0x314758, X + side * 12.15, 1.56, Z, 0.2, 2.74, 4.6);
+            block(0xc6b394, X + side * 12.7, 3.04, Z, 1.65, 0.18, 5.6);
+          }
           for (let y = 3; y < H; y += 3) {
             block(0x232f42, X, y, Z, 24.1, 1.8, 23.1);
             if (rand() < 0.34) block(0xffce87, X, y, Z, 24.2, 1.1, 5);
@@ -600,6 +653,7 @@ export function world(
   sky.visible = false;
   renderer.setSize(1600, 1280, false);
   renderer.render(scene, survey);
+  const streets = streetColors(canvas);
   const snapshot = canvas.toDataURL('image/jpeg', 0.92);
   queueMicrotask(() => aerial(snapshot));
   scene.fog = fog;
@@ -610,15 +664,25 @@ export function world(
   const car = new T.Group();
   scene.add(car);
   const paint = new T.MeshPhysicalMaterial({
-      color: 0x829eb4,
-      metalness: 0.42,
-      roughness: 0.53,
-      envMapIntensity: 0.16,
-      clearcoat: 0.12,
-      clearcoatRoughness: 0.49,
+      color: 0xa6b7c6,
+      metalness: 0.59,
+      roughness: 0.32,
+      envMap: reflections.texture,
+      envMapIntensity: 0.94,
+      clearcoat: 0.48,
+      clearcoatRoughness: 0.19,
     }),
-    glass = new T.MeshStandardMaterial({ color: 0x101926, metalness: 0.7, roughness: 0.17 }),
+    glass = new T.MeshPhysicalMaterial({
+      color: 0x142330,
+      roughness: 0.13,
+      clearcoat: 0.68,
+      clearcoatRoughness: 0.09,
+      envMap: reflections.texture,
+      envMapIntensity: 1.32,
+    }),
     black = new T.MeshStandardMaterial({ color: 0x101217 });
+  reflectSky(paint, cloudOrigin, streets);
+  reflectSky(glass, cloudOrigin, streets);
   function part(g: T.BufferGeometry, m: T.Material, x = 0, y = 0, z = 0) {
     const o = new T.Mesh(g, m);
     o.position.set(x, y, z);
@@ -628,13 +692,27 @@ export function world(
   function shell(rows: number[][], m: T.Material) {
     const v: number[] = [],
       idx: number[] = [];
-    rows.forEach(([z, w, lo, hi], i) => {
-      for (let k = 0; k <= 64; k++) {
+    // Interpolate the cross sections so reflections sweep smoothly along the panels.
+    const profile = new T.CatmullRomCurve3(rows.map(([z, w, , hi]) => new T.Vector3(z, w, hi)));
+    const steps = 6;
+    profile.getPoints((rows.length - 1) * steps).forEach(({ x: z, y: w, z: hi }, i) => {
+      const row = Math.floor(i / steps);
+      const lo = T.MathUtils.lerp(
+        rows[row][2],
+        rows[row + 1]?.[2] ?? rows[row][2],
+        (i % steps) / steps,
+      );
+      // Space vertices by polar angle to avoid wide flat strips at the doors and roof.
+      for (let k = 0; k < 64; k++) {
         const t = (k * Math.PI) / 32,
-          f = (u: number) => Math.sign(u) * Math.abs(u) ** 0.42;
-        v.push(w * f(Math.cos(t)), (lo + hi + (hi - lo) * f(Math.sin(t))) / 2, z);
-        const n = i * 65 + k;
-        if (i && k) idx.push(n - 66, n - 65, n, n - 66, n, n - 1);
+          x = Math.cos(t),
+          y = Math.sin(t);
+        const power = m === glass ? 3.6 : 3.9;
+        const r = (Math.abs(x) ** power + Math.abs(y) ** power) ** (-1 / power);
+        v.push(w * x * r, (lo + hi + (hi - lo) * y * r) / 2, z);
+        const n = i * 64 + k;
+        const next = i * 64 + ((k + 1) % 64);
+        if (i) idx.push(n - 64, next - 64, next, n - 64, next, n);
       }
     });
     const g = new T.BufferGeometry();
@@ -663,7 +741,7 @@ export function world(
     ],
     paint,
   );
-  shell(
+  const canopy = shell(
     [
       [-1.48, 0.48, 0.85, 0.97],
       [-1.36, 0.67, 0.84, 1.036],
@@ -687,8 +765,8 @@ export function world(
   const graphite = new T.MeshStandardMaterial({ color: 0x363d47, metalness: 0.4, roughness: 0.5 });
   const led = new T.MeshBasicMaterial({ color: 0xe2f2fc });
   const spoke = new T.BoxGeometry(0.022, 0.229, 0.034);
-  const liner = new T.RingGeometry(0.378, 0.425, 64, 1, 0, Math.PI);
-  const lip = new T.RingGeometry(0.425, 0.439, 64, 1, 0, Math.PI);
+  const liner = new T.RingGeometry(0.378, 0.425, 64, 1, -0.23, Math.PI + 0.46);
+  const lip = new T.RingGeometry(0.425, 0.439, 64, 1, -0.23, Math.PI + 0.46);
   const tire = new T.CylinderGeometry(radius, radius, 0.235, 64);
   const rim = new T.TorusGeometry(0.286, 0.014, 10, 64);
   const lastPosition = new T.Vector3();
@@ -767,25 +845,22 @@ export function world(
       return [x + side * 0.003, y, z];
     }
     function seam(path: number[][]) {
-      const points: number[][] = [];
-      for (let i = 1; i < path.length; i++) {
-        const [y, z] = path[i - 1],
-          [endY, endZ] = path[i];
-        for (let j = 0; j < 8; j++)
-          points.push(skin(y + ((endY - y) * j) / 8, z + ((endZ - z) * j) / 8));
-      }
-      const [y, z] = path[path.length - 1];
-      points.push(skin(y, z));
-      trim(points, 0.006, graphite);
+      // Round the door corners before projecting the gap onto the body.
+      const outline = new T.CatmullRomCurve3(path.map(([y, z]) => new T.Vector3(0, y, z)));
+      const points = outline.getPoints((path.length - 1) * 6).map(({ y, z }) => skin(y, z));
+      trim(points, 0.005, graphite);
     }
     seam([
       [0.94, -0.89],
       [0.72, -0.99],
       [0.33, -0.95],
       [0.265, -0.86],
+      [0.26, -0.65],
+      [0.26, 0.62],
       [0.26, 0.84],
       [0.33, 0.95],
-      [0.66, 1.01],
+      [0.59, 0.99],
+      [0.7, 1.04],
       [0.9, 1.24],
       [1.02, 1.28],
     ]);
@@ -832,10 +907,10 @@ export function world(
       0.044,
     );
     const lens = [
-      [side * 0.38, 0.638, -2.396],
-      [side * 0.58, 0.66, -2.357],
-      [side * 0.74, 0.701, -2.268],
-      [side * 0.873, 0.77, -2.08],
+      [side * 0.38, 0.638, -2.362],
+      [side * 0.58, 0.66, -2.308],
+      [side * 0.74, 0.701, -2.214],
+      [side * 0.858, 0.77, -2.05],
     ];
     trim(lens, 0.058, glass);
     trim(
@@ -861,25 +936,43 @@ export function world(
       0.037,
       black,
     );
-    part(new T.BoxGeometry(0.045, 0.055, 2.05), black, side * 0.96, 0.23, 0);
+    // Recess both ends of the rocker into the lower body.
+    trim(
+      [
+        [side * 0.78, 0.24, -1.03],
+        skin(0.237, -0.92),
+        skin(0.228, -0.64),
+        skin(0.224, 0),
+        skin(0.228, 0.64),
+        skin(0.237, 0.92),
+        [side * 0.78, 0.24, 1.03],
+      ],
+      0.021,
+      graphite,
+    );
     part(new T.BoxGeometry(0.25, 0.03, 0.05), red, side * 0.64, 0.38, 2.255);
   }
   // Taper the lip into the shoulders of the boot.
   part(new T.SphereGeometry(1, 64, 16), glass, 0, 1.026, 2.135).scale.set(0.87, 0.027, 0.118);
   function trim(points: number[][], radius: number, material: T.Material) {
     const curve = new T.CatmullRomCurve3(points.map(([x, y, z]) => new T.Vector3(x, y, z)));
-    return part(new T.TubeGeometry(curve, 40, radius, 8, false), material);
+    return part(
+      new T.TubeGeometry(curve, Math.max(40, points.length * 2), radius, 8, false),
+      material,
+    );
   }
   const light = new T.MeshBasicMaterial({ color: 0xff8779 });
   light.color.setRGB(1.1, 0.075, 0.038);
   const strip = [
-    [-0.99, 0.84, 1.97],
+    [-0.87, 0.82, 1.78],
+    [-0.973, 0.84, 1.97],
     [-0.92, 0.86, 2.23],
     [-0.74, 0.87, 2.305],
     [0, 0.83, 2.33],
     [0.74, 0.87, 2.305],
     [0.92, 0.86, 2.23],
-    [0.99, 0.84, 1.97],
+    [0.973, 0.84, 1.97],
+    [0.87, 0.82, 1.78],
   ];
   trim(strip, 0.074, glass);
   trim(
@@ -912,26 +1005,85 @@ export function world(
       0.012,
       glass,
     );
-    trim(
+    // Seat the brightwork directly on the curved roof and hood.
+    function accent(
+      mesh: T.Mesh,
+      path: number[][],
+      width: number,
+      material: T.Material,
+      joinRoof = false,
+    ) {
+      const ray = new T.Raycaster();
+      const points = path.map(([offset, z]) => {
+        const x = offset * side;
+        ray.set(new T.Vector3(x, 2, z), new T.Vector3(0, -1, 0));
+        const hit = ray.intersectObject(mesh, false)[0];
+        return [x, hit.point.y, z];
+      });
+      if (joinRoof) {
+        points.unshift([side * 0.58, 0.925, -1.434]);
+        points.push([side * 0.755, 0.98, 1.82]);
+      }
+      trim(points, width, material);
+    }
+    // Follow the curvature of the side windows from the door line to the roof.
+    const windowRay = new T.Raycaster();
+    function windowEdge(y: number, z: number) {
+      windowRay.set(new T.Vector3(side * 2, y, z), new T.Vector3(-side, 0, 0));
+      const hit = windowRay.intersectObject(canopy, false)[0];
+      return [hit.point.x, y, z];
+    }
+    const pillar = Array.from({ length: 12 }, (_, i) =>
+      windowEdge(0.94 + i * 0.044, 0.085 + i * 0.009),
+    );
+    trim(pillar, 0.024, black);
+    const sill = Array.from({ length: 25 }, (_, i) => {
+      const z = -1.14 + i * 0.112;
+      windowRay.set(new T.Vector3(side * 0.79, 2, z), new T.Vector3(0, -1, 0));
+      const hit = windowRay.intersectObject(body, false)[0];
+      return windowEdge(Math.max(hit.point.y, 0.93), z);
+    });
+    trim(sill, 0.012, alloy);
+    const rail = [
+      [0.61, -1.32],
+      [0.67, -1.12],
+      [0.69, -0.7],
+      [0.69, -0.24],
+      [0.695, 0.34],
+      [0.71, 0.88],
+      [0.74, 1.3],
+      [0.76, 1.66],
+    ];
+    accent(canopy, rail, 0.035, paint, true);
+    accent(
+      canopy,
+      rail.map(([x, z]) => [x - 0.036, z]),
+      0.009,
+      alloy,
+      true,
+    );
+    accent(
+      body,
       [
-        [side * 0.79, 1.016, -1.22],
-        [side * 0.69, 1.42, -0.55],
-        [side * 0.67, 1.485, 0.31],
-        [side * 0.76, 1.32, 1.02],
-        [side * 0.84, 1.07, 1.74],
+        [0.53, -2.24],
+        [0.59, -2.08],
+        [0.64, -1.86],
+        [0.67, -1.59],
+        [0.68, -1.35],
       ],
-      0.028,
+      0.012,
       paint,
     );
-    trim(
-      [
-        [side * 0.73, 0.775, -2.06],
-        [side * 0.7, 1, -1.54],
-        [side * 0.68, 1.01, -1.18],
-      ],
-      0.015,
-      alloy,
-    );
+    if (side === 1) {
+      for (const z of [-0.43, 0.91]) {
+        accent(
+          canopy,
+          Array.from({ length: 19 }, (_, i) => [(i - 9) * 0.075, z + 0.045 * ((i - 9) / 9) ** 2]),
+          0.012,
+          black,
+        );
+      }
+    }
   }
   const plate = document.createElement('canvas');
   plate.width = 512;
@@ -997,7 +1149,14 @@ export function world(
       wheel.position.z,
     ).rotation.x = -Math.PI / 2;
   // Play the timestamped samples slightly behind the server to absorb polling jitter.
-  type Sample = { x: number; y: number; time: number; heading_deg: number; remaining: number };
+  type Sample = {
+    waypoint?: boolean;
+    x: number;
+    y: number;
+    time: number;
+    heading_deg: number;
+    remaining: number;
+  };
   const queue: Sample[] = [];
   let sequence = -1,
     destination = '',
@@ -1096,6 +1255,7 @@ export function world(
       destination = c?.destination_id ?? '';
       sequence = c?.last_sequence ?? -1;
     }
+    const playback = now - clockOffset - 850;
     if (c && driving && c.last_sequence !== sequence && c.last_seen) {
       const time = Date.parse(c.last_seen);
       // Do not interpolate over time spent waiting at the light.
@@ -1111,10 +1271,45 @@ export function world(
           heading_deg: c.heading_deg,
         });
       }
-      queue.push({ ...c, time });
+      // The bridge posts immediately, then sleeps for the distance travelled.
+      // A clipped step ends early at a waypoint. Put that time back on the
+      // following segment instead of playing it in a fraction of a frame.
+      let sampleTime = time;
+      let atWaypoint = false;
+      if (
+        previous &&
+        queue.length &&
+        c.last_sequence > sequence &&
+        c.speed_kph > 0 &&
+        c.route_index > 0
+      ) {
+        const waypoint = node(c.route[c.route_index - 1]);
+        if (Math.hypot(c.x - waypoint.x, c.y - waypoint.y) < 0.001) {
+          atWaypoint = true;
+          const elapsed = (Math.hypot(c.x - previous.x, c.y - previous.y) * 3600) / c.speed_kph;
+          // A missed poll can cover several steps. Only shorten the final
+          // partial step and never move a sample behind the playback cursor.
+          sampleTime = Math.min(time, Math.max(time - 500, playback + 1, previous.time + elapsed));
+        }
+      }
+      // When both sides of a corner are buffered, split their total time by
+      // road distance. This keeps the speed continuous across the waypoint.
+      const before = queue.at(-2);
+      if (
+        before &&
+        previous?.waypoint &&
+        before.time >= playback &&
+        previous.heading_deg !== c.heading_deg
+      ) {
+        const entry = Math.hypot(previous.x - before.x, previous.y - before.y);
+        const exit = Math.hypot(c.x - previous.x, c.y - previous.y);
+        if (entry > 0 && exit > 0) {
+          previous.time = T.MathUtils.lerp(before.time, sampleTime, entry / (entry + exit));
+        }
+      }
+      queue.push({ ...c, waypoint: atWaypoint, time: sampleTime });
       sequence = c.last_sequence;
     }
-    const playback = now - clockOffset - 850;
     while (queue.length > 2 && queue[1].time <= playback) queue.shift();
     let heading = c?.heading_deg ?? 0;
     if (queue.length >= 2) {
@@ -1130,9 +1325,9 @@ export function world(
     if (!lights && plan) lights = buildLights(plan);
     if (lights)
       lights.texture.offset.x = (Math.floor(Date.now() / 1000) % lights.cycle) / lights.cycle;
-    // Round the lane itself. Both the position and yaw follow the same quadratic.
+    // Follow the lane centre and its tangent through the junction.
     let side = 0;
-    const lane = 3.25;
+
     car.position.x += lane * Math.cos(angle);
     car.position.z -= lane * Math.sin(angle);
     if (c && moving) {
@@ -1153,12 +1348,10 @@ export function world(
         if (along < -32 || along > 14) continue;
         side = cross;
         if (along < -14) break;
-        const t = (along + 14) / 28,
-          u = 1 - t;
-        const span = 14 - lane * cross;
-        car.position.x = b.x - lane * (iz + oz) + span * (ox * t * t - ix * u * u);
-        car.position.z = b.y + lane * (ix + ox) + span * (oz * t * t - iz * u * u);
-        angle = Math.atan2(-(ix * u + ox * t), -(iz * u + oz * t));
+        const { incoming, outgoing, yaw } = bend(along, cross);
+        car.position.x = b.x - lane * (iz + oz) + ix * incoming + ox * outgoing;
+        car.position.z = b.y + lane * (ix + ox) + iz * incoming + oz * outgoing;
+        angle = Math.atan2(-ix, -iz) - cross * yaw;
         break;
       }
     }
@@ -1186,7 +1379,7 @@ export function world(
         ),
       );
       if (!parked) {
-        turn = Math.atan2(2.9 * slope, 1 + 15.5 * slope);
+        turn = Math.atan2(2.9 * slope, 1 + parkingDistance * slope);
         side = -1;
       }
     }
@@ -1240,12 +1433,14 @@ export function world(
     camera.position
       .set(
         0,
-        1.92 + view + lift * 12 + pitch,
+        1.92 + view + lift * 10 + pitch,
         Math.max(6.35 + view * 1.45, 4.3 / camera.aspect) * (1 - 0.92 * lift),
       )
       .applyAxisAngle(new T.Vector3(0, 1, 0), angle + yaw)
       .add(car.position);
     camera.lookAt(car.position.x, 1.29, car.position.z);
+    // Wind travels east at 1.2 m/s and slightly north.
+    cloudOrigin.set(car.position.x - now * 0.0012, car.position.z + now * 0.00045);
     sky.position.copy(camera.position);
     renderer.render(scene, camera);
     frame = requestAnimationFrame(draw);
@@ -1276,6 +1471,8 @@ export function world(
     surfaces.dispose();
     tag.dispose();
     shadow.dispose();
+    streets.dispose();
+    reflections.dispose();
     env.dispose();
     sun.shadow.dispose();
     renderer.dispose();

@@ -57,13 +57,19 @@ export function streetSurfaces() {
     for (let i = 0; i < 8; i++) {
       const x = i * 64;
       const glass = c.createLinearGradient(x, 0, x + 25, 128);
-      glass.addColorStop(0, '#304052');
-      glass.addColorStop(0.16, '#567084');
-      glass.addColorStop(1, '#253445');
+      glass.addColorStop(0, '#527491');
+      glass.addColorStop(0.16, '#88acc1');
+      glass.addColorStop(1, '#203d50');
       c.fillStyle = glass;
       c.fillRect(x + 2, 5, 60, 118);
       c.fillStyle = '#acc0cb42';
       c.fillRect(x + 2, 5, 60, random() * 55);
+      // Slatted blinds, recessed frames and a thin sky glint.
+      c.fillStyle = '#16273a66';
+      for (let y = 9; y < 14 + ((i * 23) % 52); y += 5) c.fillRect(x + 2, y, 60, 2);
+      c.fillStyle = '#e0f4ff85';
+      c.fillRect(x + 3, 6, 2, 110);
+      c.fillRect(x + 3, 6, 58, 2);
       c.fillStyle = '#192534';
       c.fillRect(x, 93, 64, 3);
       c.fillStyle = '#b3c3cb';
@@ -73,6 +79,7 @@ export function streetSurfaces() {
   const surfaces = new Map([
     [0x343945, { map: asphalt, tint: 0x484d59, size: 6 }],
     [0x818183, { map: paving, tint: 0x969696, size: 4 }],
+    [0x314758, { map: windows, tint: 0xc6dce6, size: 0 }],
     [0x232f42, { map: windows, tint: 0xb2bec9, size: 0 }],
   ]);
   return {
@@ -84,7 +91,7 @@ export function streetSurfaces() {
         uv = geometry.getAttribute('uv');
       for (let i = 0; i < pos.count; i++) {
         if (size) uv.setXY(i, pos.getX(i) / size, pos.getZ(i) / size);
-        else uv.setXY(i, uv.getX(i) * 2, uv.getY(i));
+        else uv.setXY(i, uv.getX(i) * (color === 0x314758 ? 0.5 : 2), uv.getY(i));
       }
       return new T.MeshLambertMaterial({ color: tint, map });
     },
