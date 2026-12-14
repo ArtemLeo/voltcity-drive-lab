@@ -5,6 +5,7 @@
     "ng": "ng",
     "start": "ng serve",
     "build": "ng build",
+    "typecheck": "tsc --noEmit --noUnusedLocals --noUnusedParameters -p tsconfig.app.json",
     "format:check": "prettier --check src angular.json package.json proxy.conf.json",
     "format": "prettier --write src angular.json package.json proxy.conf.json"
   },

@@ -109,4 +109,4 @@ npm --prefix frontend start
 python3 edge/bridge.py --engine edge/build/voltcity-sim-step
 ```
 
-GitHub Actions runs the Python tests and lint checks, the C++ tests, and the Angular build. The project is released under the [MIT License](LICENSE).
+GitHub Actions runs the Python tests and lint checks, the C++ tests, and Angular formatting, type checks, and build. The project is released under the [MIT License](LICENSE).
