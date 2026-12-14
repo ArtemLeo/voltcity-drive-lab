@@ -1,0 +1,352 @@
+<div class="housing">
+  <div class="cluster">
+    <header>
+      <b>V O L T C I T Y</b><span>Drive Lab</span><i></i>
+      @if (car(); as v) {
+        <strong
+          ><span class="gps" title="Demo GPS" aria-label="Demo GPS">GPS</span>
+          <span class="battery"><em [style.width.%]="v.battery_percent"></em></span>
+          {{ v.battery_percent.toFixed(1) }}%</strong
+        ><button (click)="logout()">Sign out</button>
+      }
+    </header>
+    <main>
+      <section>
+        <canvas aria-label="Drag to rotate the car view. Double-click to reset."></canvas>
+        <button class="orbit" (click)="resetView()" title="Reset view">
+          ⟳ 360° · Drag to look around
+        </button>
+        @if (car(); as v) {
+          <div class="speed">
+            {{ (parking()?.speed ?? v.speed_kph).toFixed(0) }} <small>km/h</small>
+          </div>
+          <div class="gear">
+            <b>{{ parking()?.gear ?? (v.state === 'parked' ? 'P' : 'D') }}</b>
+            {{ parking() ? 'PARKING' : v.state.toUpperCase() }}
+          </div>
+        }
+      </section>
+      <aside>
+        @if (city(); as map) {
+          @if (car(); as v) {
+            <div class="title">
+              <small class="city-name">{{ map.name }} · </small>
+              <small>{{
+                preview().length
+                  ? 'From ' + originName()
+                  : parking()
+                    ? 'Parking'
+                    : locked()
+                      ? 'Autopilot'
+                      : v.state === 'arrived'
+                        ? '0 m left · You are here'
+                        : 'Tap a road or choose a place'
+              }}</small>
+              <h2>{{ name(selectedDestination() || v.destination_id) }}</h2>
+              @if (currentPlace(); as place) {
+                <div class="address">{{ place.address }}, Kharkiv</div>
+              }
+            </div>
+            <svg
+              style="touch-action: none; cursor: grab; user-select: none"
+              (wheel)="wheel($event)"
+              (pointerdown)="begin($event)"
+              (pointermove)="pan($event)"
+              (pointerup)="end()"
+              (pointercancel)="end()"
+              (pointerleave)="end()"
+              [attr.viewBox]="viewBox()"
+              (click)="pick($event)"
+              preserveAspectRatio="xMidYMid meet"
+              role="img"
+              aria-label="Kharkiv map"
+            >
+              <defs>
+                <clipPath id="land"><polygon [attr.points]="coast" /></clipPath>
+                <filter id="car-glow"><feGaussianBlur stdDeviation="8" /></filter>
+              </defs>
+              <rect width="1000" height="800" fill="#092a41" />
+              <polygon
+                [attr.points]="coast"
+                fill="#162e31"
+                stroke="#247488"
+                stroke-width="4"
+                stroke-linejoin="round"
+              />
+              @if (!satellite()) {
+                <g clip-path="url(#land)">
+                  <image [attr.href]="aerial()" width="1000" height="800" opacity=".16" />
+                  <path
+                    d="M0 150 C160 30 180 350 325 345 S490 220 570 345 S675 560 795 435 S950 405 1020 510"
+                    fill="none"
+                    stroke="#194e63"
+                    stroke-width="31"
+                  />
+                  <path
+                    d="M0 150 C160 30 180 350 325 345 S490 220 570 345 S675 560 795 435 S950 405 1020 510"
+                    fill="none"
+                    stroke="#0c384f"
+                    stroke-width="24"
+                  />
+                  @for (park of parks; track park.x + '-' + park.y) {
+                    <g [attr.transform]="'translate(' + park.x + ' ' + park.y + ')'">
+                      <path d="M15 48Q12 12 55 16T115 39Q118 86 79 85T15 48" fill="#245044" />
+                      <path
+                        d="M18 77Q38 35 70 53T111 21M58 16Q37 40 95 80"
+                        fill="none"
+                        stroke="#3c6856"
+                        stroke-width="3"
+                      />
+                    </g>
+                  }
+                </g>
+              } @else if (aerial()) {
+                <image [attr.href]="aerial()" width="1000" height="800" opacity=".86" />
+              }
+              @for (road of map.roads; track road.from + road.to) {
+                <line
+                  [attr.x1]="point(road.from).x"
+                  [attr.y1]="point(road.from).y"
+                  [attr.x2]="point(road.to).x"
+                  [attr.y2]="point(road.to).y"
+                  [attr.stroke]="major(road) ? '#536974' : '#344850'"
+                  [attr.stroke-width]="satellite() ? 0 : major(road) ? 14 : 7"
+                  stroke-linecap="round"
+                />
+                <line
+                  [attr.x1]="point(road.from).x"
+                  [attr.y1]="point(road.from).y"
+                  [attr.x2]="point(road.to).x"
+                  [attr.y2]="point(road.to).y"
+                  [attr.stroke]="road.closed ? '#ff8265' : '#415a61'"
+                  [attr.stroke-width]="road.closed ? 5 : satellite() || !major(road) ? 0 : 1.5"
+                  [attr.stroke-dasharray]="road.closed ? '7 5' : '9 12'"
+                />
+              }
+              @if (routePoints()) {
+                <polyline
+                  [attr.points]="routePoints()"
+                  fill="none"
+                  stroke="#52e5c7"
+                  stroke-width="10"
+                  stroke-linejoin="round"
+                  stroke-linecap="round"
+                  opacity=".25"
+                />
+                <polyline
+                  [attr.points]="routePoints()"
+                  fill="none"
+                  stroke="#42baff"
+                  stroke-width="4"
+                  stroke-linejoin="round"
+                  stroke-linecap="round"
+                />
+              }
+              @for (place of map.places; track place.id) {
+                <g
+                  class="poi"
+                  (click)="$event.stopPropagation(); choose(place.id)"
+                  (keydown.enter)="choose(place.id)"
+                  [attr.transform]="
+                    'translate(' + point(place.node).x + ' ' + point(place.node).y + ')'
+                  "
+                  tabindex="0"
+                  role="button"
+                  [attr.aria-label]="'Go to ' + place.name"
+                >
+                  <title>{{ place.name }}</title>
+                  <circle
+                    r="16"
+                    fill="#11232f"
+                    [attr.stroke]="
+                      place.kind === 'metro'
+                        ? '#6ba5ff'
+                        : place.kind === 'food'
+                          ? '#ffbd68'
+                          : '#6bcdbd'
+                    "
+                    stroke-width="3"
+                  />
+                  @if (place.kind === 'metro') {
+                    <text
+                      text-anchor="middle"
+                      y="7"
+                      fill="#92bfff"
+                      font-size="20"
+                      font-weight="700"
+                    >
+                      M
+                    </text>
+                  } @else {
+                    <circle r="6" [attr.fill]="place.kind === 'food' ? '#ffbd68' : '#79efdb'" />
+                  }
+                  <text text-anchor="middle" y="-24" class="poi-label">
+                    {{ place.label || place.name }}
+                  </text>
+                </g>
+              }
+              @if (pin(); as target) {
+                <g
+                  [attr.transform]="'translate(' + target.x + ' ' + target.y + ')'"
+                  pointer-events="none"
+                >
+                  <path
+                    d="M0 0 Q-16 -18 -16 -27 A16 16 0 1 1 16 -27 Q16 -18 0 0Z"
+                    fill="#ff8158"
+                    stroke="#fff"
+                    stroke-width="3"
+                  />
+                  <circle cy="-27" r="6" fill="#172633" />
+                </g>
+              }
+              @if (pose() ?? car(); as vehicle) {
+                <circle
+                  [attr.cx]="vehicle.x"
+                  [attr.cy]="vehicle.y"
+                  r="33"
+                  fill="#50e6d1"
+                  opacity=".35"
+                  filter="url(#car-glow)"
+                />
+                <g
+                  [attr.transform]="
+                    'translate(' +
+                    vehicle.x +
+                    ' ' +
+                    vehicle.y +
+                    ') rotate(' +
+                    vehicle.heading_deg +
+                    ')'
+                  "
+                >
+                  <circle r="17" fill="#0b2526" stroke="#8afbe4" stroke-width="3" />
+                  <path d="M0 -12 L7 9 L0 5 L-7 9Z" fill="#a4ffed" />
+                </g>
+              }
+              @if (preview().length && !pin()) {
+                <circle
+                  [attr.cx]="point(preview().at(-1)!).x"
+                  [attr.cy]="point(preview().at(-1)!).y"
+                  r="18"
+                  fill="#ff8158"
+                  stroke="white"
+                  stroke-width="4"
+                />
+              }
+            </svg>
+            @if (error()) {
+              <p>{{ error() }}</p>
+            }
+          }
+        } @else {
+          <article>
+            <small>Welcome</small>
+            <h1>VoltCity</h1>
+            <form (ngSubmit)="login()">
+              <label
+                >Username<input
+                  name="username"
+                  [(ngModel)]="username"
+                  autocomplete="username"
+                  required
+              /></label>
+              <label
+                >Password<input
+                  name="password"
+                  [(ngModel)]="password"
+                  type="password"
+                  autocomplete="current-password"
+                  required
+              /></label>
+              @if (error()) {
+                <p class="error" role="alert">{{ error() }}</p>
+              }
+              <button class="button primary login-button" [disabled]="busy()">
+                {{ busy() ? 'Please wait…' : 'Sign in' }} <span>↗</span>
+              </button>
+            </form>
+          </article>
+        }
+      </aside>
+    </main>
+    @if (car(); as v) {
+      <footer>
+        <button (click)="camera.set((camera() + 1) % 2)">
+          Camera · {{ ['Back', 'Top'][camera()] }}
+        </button>
+        <button (click)="satellite.set(!satellite())">
+          {{ satellite() ? 'City View' : 'Map View' }}
+        </button>
+        <button class="zoom" aria-label="Zoom in" (click)="scale(1.25)">
+          <span class="plus" aria-hidden="true"></span>
+        </button>
+        <button class="zoom" aria-label="Zoom out" (click)="scale(0.8)">
+          <span aria-hidden="true"></span>
+        </button>
+        @if (city(); as map) {
+          <div class="controls">
+            @if (preview().length) {
+              <span class="trip-info"
+                >Time ~{{ estimate()?.eta_seconds }} s · Distance {{ estimate()?.distance_m }} m ·
+                {{ estimate()?.energy_kwh }} kWh</span
+              >
+              <button (click)="clear()">Cancel</button
+              ><button class="primary" [disabled]="busy()" (click)="route()">
+                Start Autopilot
+              </button>
+            } @else if (parking(); as maneuver) {
+              <div class="trip-info parking-info">
+                <span role="status"
+                  >Auto Park · {{ maneuver.gear === 'R' ? 'Moving back' : 'Moving ahead' }}</span
+                >
+                <progress
+                  aria-label="Parking progress"
+                  [value]="maneuver.progress"
+                  max="1"
+                ></progress>
+              </div>
+            } @else if (locked()) {
+              <span class="trip-info remaining"
+                >{{ pose()?.remaining ?? vehicle()?.remaining?.toFixed(0) }} m left</span
+              >
+              <button class="cancel-trip" [disabled]="busy()" (click)="control('cancel')">
+                Cancel Trip
+              </button>
+              <button
+                class="primary"
+                [disabled]="busy()"
+                (click)="control(v.state === 'paused' ? 'resume' : 'pause')"
+              >
+                {{ v.state === 'paused' ? 'Continue' : 'Pause' }}
+              </button>
+            } @else {
+              <div class="picker">
+                <select
+                  aria-label="Choose an address"
+                  [disabled]="busy()"
+                  [value]="''"
+                  (change)="choose($any($event.target).value); $any($event.target).value = ''"
+                >
+                  <option disabled value="">Choose an address</option>
+                  @for (place of map.places; track place.id) {
+                    @if (place.node !== here()) {
+                      <option [value]="place.id">{{ place.name }} — {{ place.address }}</option>
+                    }
+                  }
+                </select>
+              </div>
+              <button class="primary start-hint" disabled title="Pick a place first">
+                Start Autopilot
+              </button>
+              @if (v.state === 'arrived' && v.route.length > 0) {
+                <button class="primary" [disabled]="busy()" (click)="control('park')">
+                  Auto Park
+                </button>
+              }
+            }
+          </div>
+        }
+      </footer>
+    }
+  </div>
+</div>
